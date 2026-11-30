@@ -15,7 +15,9 @@ No MCP server and nothing resident besides one hidden PowerShell daemon: everyth
    (`cmd` or PowerShell): `f2v` wraps every command in `cmd /c`.
 2. **An OpenXR simulator** for headset-free testing: a desktop OpenXR runtime that shows both eyes in a window and accepts
    head poses and capture requests through files. The one we use is
-   [elliotttate/OpenXR-Simulator](https://github.com/elliotttate/OpenXR-Simulator). Do **not** register it as the
+   [elliotttate/OpenXR-Simulator](https://github.com/elliotttate/OpenXR-Simulator): take an official build there, or
+   the exact build we tested (with its C++ runtime and a relocatable manifest) from this repository's
+   [releases](https://github.com/jfbobier/flat2vr-harness/releases). Do **not** register it as the
    system runtime: `f2v launch --sim` selects it for the game process only (`XR_RUNTIME_JSON`), so the player's real
    runtime stays untouched and no admin rights are needed.
 3. Stay logged on: the desktop session is where the game, screenshots and input run. A locked screen blocks
