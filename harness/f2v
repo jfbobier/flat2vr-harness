@@ -1,0 +1,255 @@
+#!/usr/bin/env bash
+# f2v: drive a Windows game PC from Linux / WSL over SSH. No MCP server: SSH, scp and small files.
+# Every machine-specific value comes from a host profile (harness/hosts/<name>.env, see example.env).
+#
+# Commands
+#   f2v [-p PROFILE] doctor                   check SSH, work folder, daemon, desktop lock, game, simulator, GPU
+#   f2v [-p PROFILE] run "CMD"                run one cmd.exe command line (no double quotes inside; use bat for those)
+#   f2v [-p PROFILE] bat < script.bat         run a batch script (stdin) on the game PC
+#   f2v [-p PROFILE] put LOCAL REMOTE         copy a file to the game PC
+#   f2v [-p PROFILE] get REMOTE LOCAL         copy a file from the game PC
+#   f2v [-p PROFILE] sync                     copy the files git reports as changed under F2V_SRC_LOCAL into F2V_SRC_REMOTE
+#   f2v [-p PROFILE] build                    run F2V_BUILD on the game PC
+#   f2v [-p PROFILE] deploy                   stop the game, back up once per day, copy F2V_DEPLOY_FROM -> F2V_DEPLOY_TO
+#   f2v [-p PROFILE] launch [--sim] [VAR=VAL ...]   start the game in the desktop session (--sim: OpenXR simulator runtime)
+#   f2v [-p PROFILE] kill                     stop the game's own processes (F2V_GAME_PROCS) and nothing else
+#   f2v [-p PROFILE] daemon start|stop|ping   the desktop daemon (screenshots and keyboard/mouse input need it)
+#   f2v [-p PROFILE] shot [OUT.png]           screenshot of the game PC's desktop
+#   f2v [-p PROFILE] focus                    bring the game window to the front (sends no input)
+#   f2v [-p PROFILE] key NAME [HOLD_MS]       key press into the game window (Windows Forms key names: Space, Return, Up, W)
+#   f2v [-p PROFILE] mouse DX DY [STEPS] [STEP_MS]   relative mouse motion into the game window
+#   f2v [-p PROFILE] pad "TOKENS" [HOLD_MS]   write TOKENS to the game's pad file (F2V_PAD_FILE), clear it after HOLD_MS (0 = keep)
+#   f2v [-p PROFILE] head YAW PITCH [ROLL [X Y Z]]   OpenXR simulator head pose (degrees, metres)
+#   f2v [-p PROFILE] xrshot [OUT.png]         the OpenXR simulator's eye images (projection layer, both eyes)
+#   f2v [-p PROFILE] log [OUT]                fetch the newest game log (F2V_LOG_DIR, F2V_LOG_GLOB)
+#   f2v [-p PROFILE] scan REGEX [N]           last N lines of the newest log matching REGEX (fetches it first)
+#   f2v [-p PROFILE] state                    "static" or "moving" (two screenshots) plus the last F2V_STATE_REGEX log line
+#   f2v [-p PROFILE] desk SCRIPT.ps1 [ARGS]   run a PowerShell script in the desktop session and print its output
+#   f2v [-p PROFILE] gpu                      GPU name, load and memory (nvidia-smi), to see whether the PC is busy
+# End
+set -euo pipefail
+HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+die() { echo "f2v: $*" >&2; exit 1; }
+usage() { sed -n '/^# Commands/,/^# End/p' "$0" | sed -e '1d' -e '$d' -e 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+PROFILE=${F2V_PROFILE:-}
+if [ "${1:-}" = -p ]; then PROFILE=${2:-}; shift 2 || true; fi
+CMD=${1:-}; [ -n "$CMD" ] || usage 1; shift
+case $CMD in -h|--help|help) usage 0;; esac
+[ -n "$PROFILE" ] || die "no host profile: pass -p NAME or set F2V_PROFILE (harness/hosts/NAME.env)"
+case $PROFILE in */*|*.env) PF=$PROFILE;; *) PF=$HERE/hosts/$PROFILE.env;; esac
+[ -f "$PF" ] || die "profile not found: $PF"
+# shellcheck disable=SC1090
+. "$PF"
+[ -n "${F2V_HOST:-}" ] || die "$PF: F2V_HOST is not set"
+F2V_DIR=${F2V_DIR:-'C:\temp\f2v'}
+F2V_OUT=${F2V_OUT:-$PWD/f2v-out}
+
+SSH=(ssh -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=8 "$F2V_HOST")
+SCP=(scp -q -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=8)
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+
+fwd() { printf '%s' "${1//\\//}"; }                       # C:\a\b -> C:/a/b (scp paths)
+# One cmd.exe command line. Wrapping it in cmd /c "..." works the same from a cmd or a PowerShell SSH shell.
+# No double quotes and no '$' inside (PowerShell would expand it); use rbat for anything else.
+r() { "${SSH[@]}" "cmd /c \"$1\""; }
+# A batch script from stdin, sent as a file: any quoting works.
+rbat() { { echo '@echo off'; cat; } | sed 's/$/\r/' > "$T/run.bat"; put "$T/run.bat" "$F2V_DIR\\f2v_run.bat"; "${SSH[@]}" "cmd /c $F2V_DIR\\f2v_run.bat"; }
+put() { "${SCP[@]}" "$1" "$F2V_HOST:$(fwd "$2")"; }
+get() { "${SCP[@]}" "$F2V_HOST:$(fwd "$1")" "$2"; }
+ms_sleep() { sleep "$(awk -v m="$1" 'BEGIN{printf "%.3f", m/1000}')"; }
+need() { for v in "$@"; do [ -n "${!v:-}" ] || die "$PF: $v is not set (needed by '$CMD')"; done; }
+outpath() { local o=${1:-$F2V_OUT/$2}; mkdir -p "$(dirname "$o")"; printf '%s' "$o"; }
+sim_data() { # the simulator's data folder (head pose and screenshot files): its default is %LOCALAPPDATA%\OpenXR-Simulator
+    if [ -n "${F2V_SIM_DATA:-}" ]; then printf '%s' "$F2V_SIM_DATA"; return; fi
+    printf '%s\\OpenXR-Simulator' "$(r 'echo %LOCALAPPDATA%' | tr -d '\r')"
+}
+
+# Daemon requests: the request is written to req.tmp then renamed, so the daemon never reads half a line.
+dreq() {
+    printf '%s\r\n' "$1" > "$T/req.txt"
+    put "$T/req.txt" "$F2V_DIR\\req.tmp"
+    r "del $F2V_DIR\\done.txt 2>nul & move /Y $F2V_DIR\\req.tmp $F2V_DIR\\req.txt >nul"
+    local i a
+    for i in $(seq 1 "${2:-50}"); do
+        sleep 0.2
+        a=$(r "if exist $F2V_DIR\\done.txt type $F2V_DIR\\done.txt" | tr -d '\r')
+        if [ -n "$a" ]; then printf '%s\n' "$a"; return 0; fi
+    done
+    echo "no answer from the daemon (start it with: f2v daemon start)" >&2; return 1
+}
+dinput() { # key / mouse: report when the game window is missing
+    local a; a=$(dreq "$@") || return 1
+    case $a in
+    ok) ;;
+    nofocus) die "the game window could not be brought to the front, nothing was sent (bring it to the front, or use pad)";;
+    nogame) die "no game window (F2V_WINDOW_PROC / F2V_WINDOW_TITLE), nothing was sent";;
+    *) die "daemon: $a";;
+    esac
+}
+
+game_procs() { local IFS=';'; read -ra GP <<< "${F2V_GAME_PROCS:-}"; }   # ';'-separated: names may contain spaces
+procs_bat() { # batch lines that print "running NAME" for each game process
+    local p; game_procs; for p in "${GP[@]}"; do
+        [ -n "$p" ] && printf 'tasklist /NH /FI "IMAGENAME eq %s" | find /I "%s" >nul && echo running %s\n' "$p" "$p" "$p"
+    done; return 0
+}
+
+newest_log() {
+    need F2V_LOG_DIR
+    local sort=/O-D; [ "${F2V_LOG_SORT:-date}" = name ] && sort=/O-N
+    printf 'dir /B %s "%s\\%s"\n' "$sort" "$F2V_LOG_DIR" "${F2V_LOG_GLOB:-*.log}" | rbat 2>/dev/null | head -1 | tr -d '\r'
+}
+
+case $CMD in
+doctor)
+    echo "profile  $PF"
+    os=$("${SSH[@]}" 'echo %OS%' 2>/dev/null | tr -d '\r') || die "ssh $F2V_HOST failed (BatchMode: a key must be set up)"
+    if [ "$os" = Windows_NT ]; then echo "ssh      ok, remote shell cmd"; else echo "ssh      ok, remote shell PowerShell"; fi
+    r "if not exist $F2V_DIR mkdir $F2V_DIR" >/dev/null && echo "workdir  $F2V_DIR"
+    {
+        echo '@echo off'
+        echo 'tasklist /NH /FI "IMAGENAME eq LogonUI.exe" | find /I "LogonUI" >nul && echo desktop  LOCKED: screenshots and keyboard/mouse input will fail; pad files still work'
+        procs_bat
+        check() { if [ -n "$2" ]; then printf 'if exist "%s" (echo %-8s %s) else (echo %-8s MISSING %s)\n' "$2" "$1" "$2" "$1" "$2"; fi; }
+        check game "${F2V_GAME_LAUNCH:-}"
+        check logs "${F2V_LOG_DIR:-}"
+        check sim "${F2V_SIM_MANIFEST:-}"
+        check padfile "$(dirname "$(fwd "${F2V_PAD_FILE:-}")" | sed 's|^\.$||')"
+        echo "where nvidia-smi >nul 2>&1 && for /f \"delims=\" %%g in ('nvidia-smi --query-gpu=name^,utilization.gpu^,memory.used^,memory.total --format=csv^,noheader') do echo gpu      %%g"
+    } | rbat | tr -d '\r'
+    if dreq ping 10 >/dev/null 2>&1; then echo "daemon   running"; else echo "daemon   not running (f2v daemon start)"; fi
+    for tool in ffmpeg python3; do command -v $tool >/dev/null || echo "local    $tool missing (needed by shot conversion / analysis)"; done
+    ;;
+run) [ $# -ge 1 ] || die "usage: run \"CMD\""; r "$*";;
+bat) rbat;;
+put) [ $# -eq 2 ] || die "usage: put LOCAL REMOTE"; put "$1" "$2";;
+get) [ $# -eq 2 ] || die "usage: get REMOTE LOCAL"; get "$1" "$2";;
+sync)
+    need F2V_SRC_LOCAL F2V_SRC_REMOTE
+    files=$(git -C "$F2V_SRC_LOCAL" status --short | grep -v '^ \?D' | awk '{print $NF}')
+    [ -n "$files" ] || { echo "nothing changed under $F2V_SRC_LOCAL"; exit 0; }
+    (cd "$F2V_SRC_LOCAL" && printf '%s\n' "$files" | tar -cf "$T/sync.tar" -T -)
+    put "$T/sync.tar" "$F2V_DIR\\sync.tar"
+    r "tar -xf $F2V_DIR\\sync.tar -C $F2V_SRC_REMOTE" && printf '%s\n' "$files" | sed 's/^/synced  /'
+    ;;
+build) need F2V_BUILD; printf '%s\n' "$F2V_BUILD" | rbat;;
+deploy)
+    need F2V_DEPLOY_FROM F2V_DEPLOY_TO
+    "$0" -p "$PF" kill >/dev/null 2>&1 || true; sleep 3
+    b="$F2V_DEPLOY_TO.before-f2v-$(date +%Y%m%d)"
+    printf 'if exist "%s" if not exist "%s" copy /Y "%s" "%s" >nul\ncopy /Y "%s" "%s"\n' \
+        "$F2V_DEPLOY_TO" "$b" "$F2V_DEPLOY_TO" "$b" "$F2V_DEPLOY_FROM" "$F2V_DEPLOY_TO" | rbat
+    ;;
+launch)
+    need F2V_GAME_LAUNCH
+    sim=0; if [ "${1:-}" = --sim ]; then sim=1; shift; need F2V_SIM_MANIFEST; fi
+    {
+        echo '@echo off'
+        [ $sim = 1 ] && printf 'set "XR_RUNTIME_JSON=%s"\n' "$F2V_SIM_MANIFEST"
+        for kv in "$@"; do printf 'set "%s"\n' "$kv"; done
+        printf 'cd /d "%s"\n"%s"\n' "${F2V_GAME_DIR:-$(dirname "${F2V_GAME_LAUNCH//\\//}")}" "$F2V_GAME_LAUNCH"
+    } | sed 's/$/\r/' > "$T/launch.bat"
+    put "$T/launch.bat" "$F2V_DIR\\launch.bat"
+    # A scheduled task with /IT runs in the logged-on desktop session (an SSH session has no desktop). conhost --headless:
+    # no console window (on Windows 11 a console started from a task otherwise opens in Windows Terminal, hidden or not).
+    printf 'schtasks /Create /TN f2v_launch /TR "conhost.exe --headless cmd /c %s\\launch.bat" /SC ONCE /ST 00:00 /IT /F >nul 2>&1\nschtasks /Run /TN f2v_launch >nul\n' "$F2V_DIR" | rbat
+    if [ -n "${F2V_GAME_PROCS:-}" ]; then
+        for i in $(seq 1 30); do sleep 2; if procs_bat | rbat | grep -q running; then echo "game started"; exit 0; fi; done
+        die "the game did not start within 60 s"
+    fi
+    echo "launched (set F2V_GAME_PROCS to wait for the process)"
+    ;;
+kill)
+    need F2V_GAME_PROCS
+    game_procs; args=""; for p in "${GP[@]}"; do [ -n "$p" ] && args="$args /IM \"$p\""; done
+    printf 'taskkill /F%s\n' "$args" | rbat || true
+    ;;
+daemon)
+    case ${1:-} in
+    start)
+        r "if not exist $F2V_DIR mkdir $F2V_DIR" >/dev/null
+        put "$HERE/windows/daemon.ps1" "$F2V_DIR\\daemon.ps1"
+        printf 'Proc=%s\r\nTitle=%s\r\n' "${F2V_WINDOW_PROC:-}" "${F2V_WINDOW_TITLE:-}" > "$T/daemon.cfg"
+        put "$T/daemon.cfg" "$F2V_DIR\\daemon.cfg"
+        printf 'schtasks /Create /TN f2v_daemon /TR "conhost.exe --headless powershell -WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File %s\\daemon.ps1 -Dir %s" /SC ONCE /ST 00:00 /IT /F >nul 2>&1\nschtasks /Run /TN f2v_daemon >nul\n' "$F2V_DIR" "$F2V_DIR" | rbat
+        sleep 3; dreq ping 25 >/dev/null && echo "daemon running"
+        ;;
+    stop) dreq quit 10 >/dev/null && echo "daemon stopped";;
+    ping) dreq ping 10;;
+    *) die "usage: daemon start|stop|ping";;
+    esac
+    ;;
+shot)
+    o=$(outpath "${1:-}" "shot_$(date +%H%M%S).png")
+    r "del $F2V_DIR\\shot.png 2>nul" >/dev/null
+    a=$(dreq "shot $F2V_DIR\\shot.png") || exit 1; [ "$a" = ok ] || die "daemon: $a"
+    get "$F2V_DIR\\shot.png" "$o" && echo "$o"
+    ;;
+focus) dinput focus;;
+key) [ $# -ge 1 ] || die "usage: key NAME [HOLD_MS]"; dinput "key $1 ${2:-80}";;
+mouse) [ $# -ge 2 ] || die "usage: mouse DX DY [STEPS] [STEP_MS]"; dinput "mouse $1 $2 ${3:-10} ${4:-10}" 100;;
+pad)
+    need F2V_PAD_FILE; [ $# -ge 1 ] || die "usage: pad \"TOKENS\" [HOLD_MS]"
+    # Written on the PC by cmd, not copied with scp: the port's reader (which polls the file's time and size) did not
+    # notice scp-written changes. Redirect first, so a token ending in a digit ("ry=0") is not read as "0>".
+    case $1 in *[\"\$\&\|\<\>^%]*) die "pad tokens must not contain quotes or shell characters";; esac
+    pad_write() { if [ -n "$1" ]; then r ">$F2V_PAD_FILE echo $1"; else r "type nul >$F2V_PAD_FILE"; fi; }
+    pad_write "$1"
+    if [ "${2:-150}" != 0 ]; then ms_sleep "${2:-150}"; pad_write ""; fi
+    ;;
+head)
+    [ $# -ge 2 ] || die "usage: head YAW PITCH [ROLL [X Y Z]]"
+    rad() { awk -v d="$1" 'BEGIN{printf "%.6f", d*3.14159265358979/180}'; }
+    # the simulator's file protocol takes radians and metres
+    printf '{"x": %s, "y": %s, "z": %s, "yaw": %s, "pitch": %s, "roll": %s}\n' \
+        "${4:-0}" "${5:-1.7}" "${6:-0}" "$(rad "$1")" "$(rad "$2")" "$(rad "${3:-0}")" > "$T/head.json"
+    put "$T/head.json" "$(sim_data)\\head_pose_command.json"
+    ;;
+xrshot)
+    o=$(outpath "${1:-}" "xr_$(date +%H%M%S).png"); sd=$(sim_data)
+    printf 'del "%s\\screenshot.bmp" 2>nul\n' "$sd" | rbat >/dev/null
+    printf '{"eye": "both", "layer": "projection"}\n' > "$T/req.json"; put "$T/req.json" "$sd\\screenshot_request.json"
+    ok=0; for i in $(seq 1 40); do
+        sleep 0.25
+        if printf 'if exist "%s\\screenshot.bmp" echo y\n' "$sd" | rbat | grep -q y; then ok=1; break; fi
+    done
+    [ $ok = 1 ] || die "no screenshot from the simulator (is the game running with --sim?)"
+    sleep 0.5; get "$sd\\screenshot.bmp" "${o%.png}.bmp"
+    if command -v ffmpeg >/dev/null; then ffmpeg -loglevel error -y -i "${o%.png}.bmp" "$o" && rm "${o%.png}.bmp" && echo "$o"
+    else echo "${o%.png}.bmp (ffmpeg missing: left as BMP)"; fi
+    ;;
+log)
+    l=$(newest_log); [ -n "$l" ] || die "no log matching ${F2V_LOG_GLOB:-*.log} in $F2V_LOG_DIR"
+    o=$(outpath "${1:-}" "logs/$l"); get "$F2V_LOG_DIR\\$l" "$o" && echo "$o"
+    ;;
+scan)
+    [ $# -ge 1 ] || die "usage: scan REGEX [N]"
+    o=$("$0" -p "$PF" log "$F2V_OUT/logs/latest.log") || exit 1
+    grep -n -E "$1" "$o" | tail -n "${2:-20}" || true
+    ;;
+state)
+    a=$("$0" -p "$PF" shot "$T/a.png") || exit 1; sleep 1.5; b=$("$0" -p "$PF" shot "$T/b.png") || exit 1
+    if cmp -s "$T/a.png" "$T/b.png"; then s=static; else s=moving; fi
+    l=""; [ -n "${F2V_STATE_REGEX:-}" ] && l=$("$0" -p "$PF" scan "$F2V_STATE_REGEX" 1 | cut -d: -f2-)
+    echo "$s${l:+ | $l}"
+    ;;
+desk)
+    [ $# -ge 1 ] || die "usage: desk SCRIPT.ps1 [ARGS]"; s=$1; shift; n=$(basename "$s" .ps1)
+    put "$s" "$F2V_DIR\\$n.ps1"
+    printf '@echo off\npowershell -WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File %s\\%s.ps1 %s > %s\\%s.out 2>&1\necho f2v-done>> %s\\%s.out\n' \
+        "$F2V_DIR" "$n" "$*" "$F2V_DIR" "$n" "$F2V_DIR" "$n" > "$T/desk.bat"
+    put "$T/desk.bat" "$F2V_DIR\\desk_$n.bat"
+    printf 'del %s\\%s.out 2>nul\nschtasks /Create /TN f2v_desk /TR "conhost.exe --headless cmd /c %s\\desk_%s.bat" /SC ONCE /ST 00:00 /IT /F >nul 2>&1\nschtasks /Run /TN f2v_desk >nul\n' \
+        "$F2V_DIR" "$n" "$F2V_DIR" "$n" | rbat
+    for i in $(seq 1 60); do
+        sleep 1
+        if r "if exist $F2V_DIR\\$n.out type $F2V_DIR\\$n.out" | tr -d '\r' > "$T/out" && grep -q '^f2v-done' "$T/out"; then
+            grep -v '^f2v-done' "$T/out"; exit 0
+        fi
+    done
+    die "no output after 60 s"
+    ;;
+gpu) r "nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader" | tr -d '\r';;
+*) usage 1;;
+esac

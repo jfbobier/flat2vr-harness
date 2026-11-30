@@ -1,0 +1,100 @@
+# Stereo
+
+> Two eyes, two viewpoints. The options trade GPU cost and engine work against artefacts.
+
+## Techniques
+
+### Native stereo: both eyes in one pass (multiview / instanced) **[ours]**
+- **Mechanism:** render the main view into two-layer images with a view mask (Vulkan multiview); each draw writes both
+  layers, with a per-eye clip-space offset (`P * (-eye offset)`, about ±IPD/2 in view space). Compute passes on main-view
+  images run once per eye. Uploads, copies, resolves and clears of main-view images must handle both layers.
+- **Pros:** both eyes from the same game frame, full frame rate per eye; the game's own TAA, blur and DoF run per eye
+  with no cross-eye history.
+- **Pitfalls:** key the shader cache separately for the stereo variant: a stale mono cache made both eyes identical.
+  Every image the main view touches must become layered; missed ones show as wrong-eye content. Porting it into a core
+  that has diverged from the reference means hand-porting the image, pipeline and shader-emission parts.
+- **Verify:** measure disparity: near objects a few pixels of crossed disparity, distant ones about zero, correct sign.
+
+### Alternate-eye rendering (AER / AFR) **[ours]**
+- **Mechanism:** each game frame renders one eye (camera offset ±IPD/2), alternating; each eye keeps its last image and
+  the compositor reprojects both for head rotation.
+- **Pros:** no renderer changes beyond the camera offset.
+- **Pitfalls:** each eye updates at half the game rate (a 30 FPS game gives 15 Hz per eye: unusable; 60 FPS gives 30);
+  TAA and motion vectors mix the eyes' histories (ghosting); the image presented at a flip may belong to the *previous*
+  frame, so the eye label must be swapped, check it with a near object.
+
+### Synthesise the second view from depth (depth-image-based rendering) **[source]**
+- **Mechanism (the general, published technique):** take the final colour image and the depth buffer, linearise depth,
+  and shift each pixel horizontally by a parallax that grows with distance from a zero-parallax plane; fill the holes
+  that open beside foreground objects (stretching, blur, or background seen in earlier frames). Public references:
+  screen-space re-projection stereo as shipped in CryEngine 3 titles, and the depth-image-based rendering literature.
+- **Artefacts:** halos where colour and depth disagree (hair, fur, antialiased edges, TAA or upscaler jitter); UI and
+  transparencies take the depth of what is behind them; a first-person weapon with its own near plane and FOV gets the
+  wrong depth; holes grow with eye separation and nearness, so VR-scale separation on near objects is the worst case;
+  no head parallax without a separate reprojection.
+- **Where it is acceptable:** a 3D "theatre" for cut-scenes and menus (we have the depth buffer and the exact
+  projection, so the linearisation would be exact), slow third-person cameras, games whose camera cannot be hooked, a
+  stopgap. Not as the main path. Not for pre-rendered movies (no depth).
+- Seen in: `BlueSkyDefender/Depth3D@18144f178c` (ReShade shaders). Its main files are proprietary ("All Rights Reserved"; the author asks that their
+  code not be copied, ported or rewritten), so only the general concept is described here.
+
+### The clip-space stereo model and what it breaks **[source]**
+- Driver-level "automatic" stereo draws everything twice and shifts each vertex shader's output: `clip.x += sep * (clip.w
+  - conv)` (zero at the convergence depth, growing with depth). Our first camera attempt (a clip-space correction in every
+  vertex shader) is a generalisation of it, so the catalogue of fixes made for that model is the list of what such an
+  approach breaks: every consumer of camera data that does not go through the vertex position.
+  `bo3b/3Dmigoto@b52b130412 nvstereo.h:216`, `Dependencies/d3dx.ini:747`.
+- Composing the head pose into the render camera at its producer ([camera](camera.md)) avoids that whole class, except
+  values computed once from a single camera (see [lighting-shadows](lighting-shadows.md)).
+
+### Which resources must be per eye **[source]**
+- Automatic stereo guesses per surface (square surfaces such as shadow maps mono, screen-sized targets per eye); wrong
+  guesses give "one eye" rendering, and compute shaders had to be forced per eye to fix "a lot of one eye issues". For a
+  multiview port the same split: **shared** = view-independent (shadow maps, probes, lookup tables); **per eye** =
+  view-dependent (screen-space reflections, ambient occlusion, TAA history, bloom chains, compute light buffers).
+  `bo3b/3Dmigoto@b52b130412 Dependencies/d3dx.ini:1011`.
+
+
+### Mono with head tracking as the safe default **[source]**
+- One emulator ships mono (one view, head-tracked) by default and marks stereo experimental: stereo needs an accurate
+  world scale per game (a table of about 900 entries), and some games cannot be rendered twice at all.
+- Source: `hrydgard/ppsspp@b00192d54b assets/compatvr.ini:152`, `Core/Config.cpp:1603`.
+
+### Every target layered, not only the main pass **[source]**
+- With multiview, every emulated framebuffer has two layers; framebuffer-fetch emulation and internal blits sample the
+  current eye's layer; presentation copies each layer to the eye's swapchain slice. A checklist for any multiview port.
+- Source: `hrydgard/ppsspp@b00192d54b GPU/Vulkan/GPU_Vulkan.cpp:236`, `GPU/Common/Draw2D.cpp:221`.
+
+### Use the game's own stereo **[source]**
+- A platform with native stereo (a handheld rendering both eyes) gives a stereo pair for free; to apply your own head
+  tracking instead, push the game's own disparity near zero and use its per-eye flag to know which eye a draw is for.
+- Source: `amwatson/CitraVR@f71bf657d5 src/core/hle/service/hid/hid.cpp:315`, `src/video_core/rasterizer_accelerated.cpp:568`.
+
+### Render twice per game frame without advancing the world (synchronized sequential) **[source]**
+- **Mechanism:** after the first eye, draw the viewport again for the second eye, then skip the next engine tick (its
+  time goes to the following tick) or the next draw, so world time does not move between the eyes. In a job-based
+  engine, replay the render part of the frame's job list for the second eye, leaving out simulation jobs (physics,
+  movie update: "movies play twice as fast", cloth: an extra physics step, particle and fluid updates) and raise the
+  maximum frame delta so the halved rate does not slow the game.
+- **Artefacts (from the project's documentation):** native stereo is best and keeps TAA and upscalers but crashes some
+  games; synchronized sequential ghosts with TAA and needs motion blur off; skipping draws can run particles at the wrong
+  speed; alternate frames cause eye desync and nausea, and motion blur "freaks out" with it (forced off).
+- Source: `praydog/UEVR@4ee5c6b616 README.md:69`, `praydog/UEVR@4ee5c6b616 src/mods/VR.cpp:1578`, `praydog/REFramework@22c713cef9 src/mods/VR.cpp:3063` (`:3124` the movie comment).
+
+### Give each eye its own temporal history **[source]**
+- TAA history, the previous-frame matrices behind motion vectors, occlusion history and eye adaptation live in a per-view
+  state. Allocate two and swap them per eye ("ghosting fix"), and when rendering the second eye as a separate pass rewind
+  the frame counter first: the comment says it "fixes motion vectors in the right eye". This keeps TAA usable where we
+  switched it off. `praydog/UEVR@4ee5c6b616 src/mods/vr/FFakeStereoRenderingHook.cpp:5339`, `:3418`.
+
+### Record the frame once, replay it for both eyes with explicit mono sections **[source]**
+- The game builds its GPU command list once; a wrapper recomputes every camera-dependent constant for the left eye,
+  then emits custom command packets: open a stereo scope (drawn once with multiview), the right eye's values as overlays,
+  and mono sections (shadow cascades and environment cube faces drawn once from the centre camera). Simulation runs once
+  per frame, which suits a CPU-bound emulator. `Crementif/BotW-BetterVR@07abe22303 resources/BreathOfTheWild_BetterVR/patch_RND_StereoReplay.asm:148`.
+- An older emulator used geometry-shader layered instancing (each primitive sent to layer 0 and 1, clip x shifted by
+  the eye separation, parallel eyes) and kept render-to-texture passes mono. `CarlKenner/dolphin@b457afd609 Source/Core/VideoCommon/GeometryShaderGen.cpp:201`.
+
+## Scale
+- A "world scale" setting (game units per metre) drives both eye separation and head translation; take the IPD from the
+  runtime's view poses, with a manual override.

@@ -1,0 +1,12 @@
+# machine profiles stay local (IPs, user names, paths)
+harness/hosts/*.env
+!harness/hosts/example.env
+# run output
+shots/
+captures/
+logs/
+*.log
+# third-party clones read for the knowledge base
+sources/
+__pycache__/
+*.pyc
