@@ -55,6 +55,29 @@
 - The same emulator turned an orthographic HUD into a "thick pane" at a set distance, using the HUD's own depth values
   for parallax inside it. `CarlKenner/dolphin@b457afd609 Source/Core/VideoCommon/VertexShaderManager.cpp:1773`.
 
+### The UI phase of a frame, from the engine's generic UI shader **[ours]**
+- **Mechanism:** many engines draw HUD, menus and movies with one generic UI vertex shader into the finished scene colour
+  after post-processing, before the display copy. Start a "UI phase" at that shader's first draw, end it at the display
+  pass, and transform every depth-test-off draw in the phase with `w == 1` vertices. Log the shader pairs seen in the phase
+  once (a dev variable): there are few.
+- **The corner rule, per draw:** keeping vertices at the canvas corners in place protects full-screen passes, but it
+  stretches HUD lines that end in a corner. Apply it only to unknown shaders in the phase, never to the UI shader itself
+  (movies drawn by it only happen in frames without a 3D camera, where the transform is off anyway).
+- **Depth:** with multiview, give the panel `W = distance` (scale X and Y by it too): the per-view clip offset then places
+  the HUD at that distance in both eyes instead of at infinity.
+
+### Hiding the first-person view model and everything attached to it **[ours]**
+- **Mechanism:** view models are drawn with their own projection (a near plane ~20x closer than the world's). Draws whose
+  view constants show that near plane are skipped. Attachments (emissive lights, ammo indicators) may carry no view
+  block: their vertex constants hold a matrix premultiplied by the same projection, recognisable without knowing the
+  object: its z row = -m22 times its w row (xyz) and z.w = -m22 w.w + m23, with the view model's m22 / m23.
+- **Cost:** scanning every constant buffer of every draw for that signature cost 60 % of the frame rate on the GPU
+  command thread. Learn the buffer sizes the matrices were found in, check those always and others on one call in 16:
+  13 % left, a new weapon learned within a fraction of a second.
+- **Finding the draws:** a one-frame pass log (shaders, targets, depth) and a live skip list by shader hash. Skipping
+  draw-index ranges misleads (the order changes with the view) and skipping large sets blows out auto exposure: bisect by
+  shader and judge by eye, not by a pixel metric.
+
 ## Screen-fixed HUD **[ours]**
 - Scale the UI vertices towards the centre so the whole HUD fits the visible part of the view. Automatic scale =
   fraction of the picture the headset shows (use the narrowest eye side, see [fov-culling](fov-culling.md)) times a

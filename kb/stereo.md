@@ -95,6 +95,17 @@
 - An older emulator used geometry-shader layered instancing (each primitive sent to layer 0 and 1, clip x shifted by
   the eye separation, parallel eyes) and kept render-to-texture passes mono. `CarlKenner/dolphin@b457afd609 Source/Core/VideoCommon/GeometryShaderGen.cpp:201`.
 
+### Porting a multiview implementation to a sibling port **[ours]**
+- **Mechanism:** ports of one lineage share their recompiler and renderer layout: the multiview hunks of one (shader
+  epilogue clip offset per view, arrayed 2D images, twin pipelines, view mask, second compute dispatch, copies and uploads
+  to both layers) applied to the other with a few rejects, fixed by hand. Rename every variable and cache key.
+- **Eye images:** take them from the guest's display buffer, whose layers are the eyes, by a raw image copy into the
+  swapchain-format ring: the buffer's real channel order can differ from its format (BGRA scan-out in an RGBA-typed image).
+- **Pitfalls:** the shaders change (push data, arrays, view index): give them their own cache folder and bump the shader
+  cache version, or stale SPIR-V loads. Editing CRLF sources with a text tool can rewrite every line ending: check the diff.
+- **Measured (laptop GPU, 1080p per eye, 108 degrees):** alternate eyes 42 fps = 21 Hz per eye; multiview 30 fps = 30 Hz
+  per eye, both eyes from the same game state.
+
 ## Scale
 - A "world scale" setting (game units per metre) drives both eye separation and head translation; take the IPD from the
   runtime's view poses, with a manual override.

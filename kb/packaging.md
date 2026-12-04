@@ -14,6 +14,16 @@
   first) when they do not exist.
 - **Saves:** let the player choose the save folder; a second copy of the game has its own, usually empty, saves.
 
+### Beside the player's install, without touching it **[ours]**
+- **Mechanism:** if the port's launcher honours a variable naming the game executable, ship the VR executable and its DLLs
+  in a folder of their own and a starter that sets that variable (and the VR switches) before starting the player's own
+  launcher. Removing VR = deleting the folder and the starter. Check that the launcher's frozen scripts and your exe agree
+  (diff the launcher's run script between the versions involved).
+- **Force what breaks VR in the exe:** the launcher passes the player's saved settings. Temporal upscalers, frame
+  generation and reduced-resolution modes accumulate frames that now come from other head poses (or eyes): switch them off
+  first thing in the executable, before anything reads them; a native-resolution patch can stay.
+- **Shader cache:** VR shaders differ: a cache folder of their own keeps the player's flat cache valid.
+
 ## Configuration files **[ours]**
 - Write JSON as UTF-8 **without** a byte-order mark if the consumer cannot read one (a launcher refused to start).
 - Read with an explicit encoding: a read in the system code page followed by a UTF-8 write grew a settings file at every

@@ -46,6 +46,10 @@ orchestrator (Linux / WSL, the agent)  --SSH-->  game PC (Windows, GPU, the game
   written by a command on the PC were). Write control files with a command on the PC, or have the reader use a sequence
   number in the content.
 
+- One harness profile per variant (dev build, packaged build through the player's launcher). The desktop daemon learns
+  the game window's process name when it starts: restart it after switching to a profile whose executable has another
+  name, or focus and keys miss the window. The pad file needs no focus at all.
+
 ## Telling game states apart **[ours]**
 
 - Count 3D frames: a per-second counter of the uploads of the main camera's constant buffer is about 30 or 60 in gameplay

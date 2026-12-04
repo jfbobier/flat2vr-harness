@@ -90,6 +90,22 @@
 - Effects that use a "screen centre" constant must be shifted for each eye's asymmetric frustum, or centre-based
   effects and targeting drift. `Crementif/BotW-BetterVR@07abe22303 src/game/botw/camera/stereo_view.cpp:317`.
 
+### Lock the rendered FOV to the headset through the game's FOV scale **[ours]**
+- **Mechanism:** when a port exposes a live FOV multiplier (a float the camera code multiplies the FOV by), steer it from
+  the frame's observed projection: `scale *= target / current` in angle terms (the rendered angle is linear in the
+  multiplier). The camera update that uses it runs a frame before you observe it: apply a partial step (about a third)
+  each frame, or it oscillates. Converged in about a second from 50 to 108 degrees vertical.
+- **Pitfalls:** it also cancels zooms (aiming down sights): usually wanted in VR. A 16:9 frustum as tall as a headset's
+  view is about 145 degrees wide: the frame rate fell by 40 % for pixels the headset never shows (next entry).
+
+### Render the headset's frustum shape into the game's image **[ours]**
+- **Mechanism:** find the one function that builds the view frustum (projection and CPU culling both from it; an
+  ultrawide or Hor+ fix in a port often hooks it) and scale its aspect by `headset_aspect / (16/9)`. Keep the render
+  target 16:9: an OpenXR projection layer gives each eye its own field of view, so non-square pixels are fine.
+- **Cost and risk:** frees the work of the unseen width (37 -> 42 fps measured at 108 degrees vertical). The UI and
+  any separately projected view model are still laid out for 16:9: correct the HUD's aspect in its transform.
+- **Leave alone:** the generic frustum helper that lights, shadows and probes also call.
+
 ## Headset FOV is asymmetric **[ours]**
 Each eye sees further outward (temporal) than inward (nasal). With a symmetric layer, the part of the picture visible
 to both eyes is limited by the **narrowest** side. Size HUD fits and margins with the narrowest side, not the widest:

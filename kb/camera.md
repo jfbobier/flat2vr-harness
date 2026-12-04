@@ -123,6 +123,34 @@
 - Source: `amwatson/CitraVR@f71bf657d5 src/video_core/rasterizer_accelerated.cpp:306`, test mode `src/android/app/src/main/jni/vr/vr_main.cpp:1310`.
 - Our `harness/analysis/matfind.py` applies the same shape tests offline to buffer dumps.
 
+### Second game, same technique: start from the port's free camera **[ours]**
+- **Mechanism:** community native ports often ship a free camera or photo mode. Its hook usually sits exactly at the
+  write of the view's final transform, just before the call that derives the view matrices: the producer above. Compose
+  the head there (rotation in the camera's own axes, head translation in its basis, both relative to a yaw-only
+  reference) and call the game's refresh as before.
+- **Pairing frames with poses:** if the renderer already decodes the world camera from a known constant block (a port's
+  temporal upscaler or motion-vector code does), match that against the poses you wrote. Pick the camera most G-buffer
+  draws of the frame use: first-person weapons often draw with a camera of their own. Expect the GPU camera to be the
+  pose written one frame earlier when the game copies the finished frame to the display at the start of the next one.
+  With the head still, consecutive poses are nearly equal: break ties by sequence order after the last match.
+- **Pitfalls:** check that the game does not read the transform back next frame (hold a 30 degree head turn for
+  seconds: the view must stay put, not spin). The first-person weapon may be placed from the aim, not from the view: it
+  stays where the body aims (good) while the screen crosshair no longer marks the aim.
+- **Verify:** free camera on, pitch 45 degrees: geometry at the edges of the new view is drawn (culling follows);
+  then the same with the head pose; the match log shows every 3D frame matched.
+
+### Head aim through the game's look input **[ours]**
+- **Mechanism:** with the head composed at the camera producer, the view and the player's aim differ: shots go where the
+  body aims. Keep a base heading (the stick / mouse turns it at the game's own rate), build the view as base + head,
+  and steer the player's look toward the view's forward by replacing the game's look input each frame (half the heading
+  and pitch error per frame at an adaptively estimated rate per unit of input; signs measured once, then fixed). Raise
+  the player's turn-speed limits and accelerations while steering so the head never outruns the body.
+- **Pitfalls:** the game's "turn speed" limits are not the input gain: measure it (body turn per frame / input). An
+  adaptive sign flip on noisy frames made the loop push the wrong way: fix the signs. Let go and re-anchor when the
+  error stays large (the game steering its own camera). The input routine also feeds radial menus and turrets.
+- **Verify:** turn the simulated head 30 degrees and pitch 20: the loop's mean error falls to ~0; fire at a wall: the
+  impacts sit at the reticle (the HUD centre of the head view).
+
 ## Dead ends **[ours]**
 - Rewriting view and projection in the main scene constant buffer: lighting and post changed, geometry did not. The
   geometry used per-draw matrices built elsewhere on the CPU.
