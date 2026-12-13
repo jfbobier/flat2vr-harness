@@ -31,6 +31,15 @@
 - Native stereo renders the scene twice; a widened FOV renders more pixels and more objects. A FOV lock set to the
   headset's own FOV is the most expensive and the most comfortable option.
 
+## Reading the frame log before tuning **[ours]**
+- Log per second: the pacing out of the runtime's wait call, the time spent waiting for the headset, the time copying,
+  and the GPU time per eye. At a 10 ms frame (100 Hz) the GPU shares in the log showed 9.9 ms used: it fits, with no
+  headroom. The same game showed 32 fps at a smaller render size in an earlier scene, so a single reading says little;
+  note the scene.
+- Raising the render size per eye to the headset's target (3600 here) was a one-line ini change; the first step down if
+  frames drop is about 10 percent (3200).
+- A runtime may run in a half-rate mode when late; check its own per-game stats before assuming the game is slow.
+
 ## From other projects **[source]**
 - **Tie the pose to the frame by opening the XR frame before emulating it:** wait, locate and begin on the emulation
   thread, end on the render thread with the same poses (an alternative to a pose ring, valid only when emulation and

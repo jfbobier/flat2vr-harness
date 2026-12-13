@@ -24,6 +24,15 @@ A pad file the input layer reads (tokens held for N ms) drives the game from the
 ## Motion controllers
 Not done by us.
 
+## A headset with no controllers: merge the real gamepad **[ours]**
+- **Symptom:** with a tracked-hands headset the mod's move and turn come from controller thumbsticks that do not exist;
+  the game's own gamepad still fires (triggers go straight to the game) but its sticks do nothing, and the mod's own
+  "walking stick" value overwrote the pad's left stick with zero.
+- **Fix:** where the mod reads its move and turn values, if the VR controller gives nothing use the first real gamepad's
+  left stick for move and right stick for turn (read the game's original XInput function, radial dead zone about 0.24,
+  rescaled), so the pad drives the mod's existing head-relative movement and turn code.
+- **Verify:** walk and look with the pad in the headset; with a VR controller present its stick must still win.
+
 ## From other projects **[source]**
 - **Two recentres:** "recentre view" stores the inverse of the head's yaw only; "recentre horizon" the inverse of the full
   rotation; the runtime's reference-space-change event resets the standing origin. `praydog/UEVR@4ee5c6b616 src/mods/vr/FFakeStereoRenderingHook.cpp:4745`.

@@ -61,6 +61,18 @@
 - Run through a cut-scene start and a menu after any change to effect parameters: that is where freed-resource crashes
   show.
 
+## Finding an unwanted screen overlay by hiding draws **[ours]**
+- **Symptom:** a flat, semi-transparent shape (lens-flare ghosts, dirt on the lens) that does not sit in the world.
+  These are usually small screen-aligned quads (6 indices) drawn late, each with its own pixel shader.
+- **Method:** log every pixel shader used by a 6-index draw (once each, and again at 200 and 2000 sightings so
+  continuous ones stand out), hide a candidate list through a config file the mod re-reads about three times a second,
+  and bisect it live with the user saying "still there / gone". No restart per try.
+- **Pitfalls:** the HUD is made of the same quads, so a list that clears the glare may also remove HUD pieces; and a
+  shader list found on one level does not cover another level's effects. A known list from the mod's author may not match
+  your build.
+- **Dead end:** looking for a vignette or colour fringing: the screenshot showed none. The "lens" look was the
+  flare/dirt quads.
+
 ## From other projects **[source]**
 - **Remove a draw by its pipeline state in a recorded command list:** for flagged games, a render step that writes only
   its own target gets a fog-coloured clear and its depth-less indexed draws are removed, which deletes a screen-aligned

@@ -59,3 +59,17 @@ the opaque pass and binding it to the HUD shader. `bo3b/3Dmigoto@b52b130412 Depe
 - **Look at mods for the same game, even in another layer.** Someone else's pass table or shader list may not match
   your build (different executable version, different hashing), but their list of problems and settings tells you what
   to look for.
+
+## A game and a VR runtime of different bitness **[ours]**
+- **Problem:** an old 32-bit game cannot load a runtime that only exists in 64-bit (no 32-bit manifest or DLL).
+- **Options:** (1) a 32-bit build of the runtime if its maker has one; (2) a different runtime that has one (and whatever
+  that needs running); (3) a **bridge**: a stand-in runtime of the game's bitness that forwards every call over a named
+  pipe to a helper process of the runtime's bitness, which holds the real session.
+- **Bridge design that worked:** the game's own loader loads the stand-in through the standard runtime override variable;
+  it forwards about 50 calls and keeps one pipe connection per calling thread. Handles cross as the 64-bit values the
+  real loader gave (a 32-bit handle is a 64-bit integer anyway). The game's swapchain textures are made on the game's
+  device as named shared NT handles; the helper opens them on its own device on the same adapter and copies each into the
+  runtime's image when the game releases it, after the game's GPU work on it is complete (an event query).
+- **Pitfalls:** struct layouts differ (pointers), so marshal field by field; event payloads shift by the header size; on
+  32-bit the entry point is decorated (export it by its plain name); the helper must not inherit the override variable.
+- **Verify:** the first frames (see [testing](01-testing-without-a-headset.md), "what really reaches the runtime").

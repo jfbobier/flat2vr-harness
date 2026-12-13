@@ -98,6 +98,15 @@ Make the default log good enough to diagnose these from a user's run (see [stabi
 The game PC is usually the user's own. Say before you launch or stop the game; a scripted run that restarts the game
 looks like a crash to someone watching the headset.
 
+## Checking what really reaches the runtime **[ours]**
+- Do not rely on "does it look right to the user?": copy the image just before it is released to the runtime into a
+  staging texture, map it, write a small BMP every couple of seconds (decimated 4x is enough) and log its average
+  brightness. It shows at once whether frames are black, whether both eyes are there, and the fade-in at a level start.
+- Convert a BMP for viewing with any converter (ffmpeg reads it). Keep this behind a flag file or a variable, off by
+  default.
+- A mirror of the headset picture in the game's own window gives a free screenshot through the harness
+  (`f2v shot`); it shows one eye, which is enough to judge overlays.
+
 ## From other projects **[source]**
 - **A "VR maths without a headset" switch** runs the VR shaders and transforms with no runtime at all: a quick desktop
   check. `hrydgard/ppsspp@b00192d54b GPU/Vulkan/GPU_Vulkan.cpp:236`.

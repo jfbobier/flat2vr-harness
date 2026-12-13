@@ -23,6 +23,24 @@
   and the game nested reads. The port's freeze report (which thread waits on which lock, holders) was what found it.
   Lesson: a freeze report listing every thread's wait object is worth building.
 
+## Starting VR at a title or menu screen **[ours]**
+- **Mechanism:** a mod that creates the VR session as soon as the game presents its first frame resizes the game's back
+  buffer and views while the game is still loading its front end. A game started without its normal launcher (a direct
+  single-player start argument, say) sits at a "press a key" screen for a long time, and the resize crashed it at the
+  same instruction every run, about 20 s after injection.
+- **Fix:** do not create the session (and do not resize anything) until a "gameplay is live" signal exists: the player's
+  own entity is present, or a level-loaded flag. Until then draw the flat game untouched.
+- **How to verify:** start the game, do nothing at the title screen for a minute (no crash), then enter a level (VR
+  starts then). The log should say when the signal arrived.
+- **Pitfall:** a launcher-started game may reach gameplay so quickly that the bug never shows; test the bare start too.
+
+## Telling a VR-start crash from the mod's own patches **[ours]**
+- Build one switch (an environment variable is enough) that turns off every game-memory read and patch while keeping
+  VR running. If the crash is unchanged with it set, the cause is the VR start, not a patch.
+- The same crash (instruction, registers) after changing the render size and after turning off each optional feature
+  one by one means it is deterministic and independent of them; stop bisecting features and look at *when* VR starts.
+- First run the game with no mod at all to the same point ([approach](00-approach.md): compare with the unmodded game).
+
 ## Crashes caused by "disabling" things **[ours]**
 - Zeroing an effect parameter freed render targets that a later pass still used ([post](post.md)).
 - In a D3D game, after a window size change the mod made, the game never resized its swap chain because no real size
