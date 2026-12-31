@@ -13,9 +13,10 @@ agents.
 
 ## Where the knowledge comes from
 
-1. Two VR mods built with this harness, on two different entry points: a native PC port of a console game (console
-   code running natively, an emulated GPU core recompiling shaders to Vulkan) and a D3D PC game modded through a proxy DLL.
-   Entries learned there are marked **[ours]**: we built or measured them, including the dead ends.
+1. Entries marked **[ours]** describe what we built or measured, including the dead ends. The first two mods used
+   a native console-to-PC port with a Vulkan renderer and a D3D game with a proxy DLL. Later work on first-person
+   ports showed how to [reuse TV stereo or render paired views](kb/stereo.md) and
+   [aim independently with a controller](kb/input.md).
 2. A read-only scan of open-source VR mods and emulators. Entries from there are marked **[source]** and cite
    `repo@commit path:line`. See [`kb/sources.md`](kb/sources.md) for what was read and when.
 

@@ -151,6 +151,24 @@
 - **Verify:** turn the simulated head 30 degrees and pitch 20: the loop's mean error falls to ~0; fire at a wall: the
   impacts sit at the reticle (the HUD centre of the head view).
 
+### Independent hand aim **[ours]**
+
+- **Symptom.** In a first-person game a hand-driven crosshair moves, but bullets still hit the centre of the view.
+  Find the look update that sets the firing direction and the later camera update used for rendering.
+- **Mechanism.** Locate the headset and the chosen controller's aim pose in the same reference space at the same
+  predicted display time. In a yaw/pitch engine, compute `d = hand - head` per axis, wrapping yaw at 180 degrees.
+  Limit the offset so a resting controller pointing backwards cannot spin the player.
+- Accumulate head turns as `h`. Feed the **change** in `h + d` since the last consumed sample to the game's look
+  code, leaving ordinary stick turns intact. A late prediction may read the pending change without consuming it.
+  Remove the sampled `d` from the render camera only. With a stationary hand, a head turn cancels out of the shot
+  direction and stays in the view. Using a newer hand sample for just one half of this operation causes drift.
+- Project the game's resulting aim direction through the corrected camera to draw a
+  [pointer](hud-ui.md#keep-the-hud-and-weapon-pointer-separate-ours).
+  Set `d` to zero for head aim, a lost pose or an unsupported vehicle camera. Re-anchor on resume or recentre.
+- **Limits and test.** This needs two hooks and gives rotational pointing. The game owns the muzzle position,
+  animations and pitch limits. [Test head and hand separately](01-testing-without-a-headset.md#testing-independent-aim-ours)
+  and check that the marker follows actual impacts even near the edge.
+
 ## Dead ends **[ours]**
 - Rewriting view and projection in the main scene constant buffer: lighting and post changed, geometry did not. The
   geometry used per-draw matrices built elsewhere on the CPU.

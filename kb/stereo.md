@@ -4,6 +4,35 @@
 
 ## Techniques
 
+### Reuse a stereoscopic TV mode **[ours]**
+
+- **Find it.** Check the display settings, per-eye viewport changes and the surface passed to the desktop
+  compositor. Enable the mode for this process. Inspect the image before mirror conversion. Two half-width
+  viewports in the scene can become two vertically stacked views with blank rows between them at presentation.
+- **Extract it.** Identify the active row intervals with a capture. Scale their boundaries to the source height,
+  add the rectangle origin and copy each interval to its eye. Splitting exactly in half includes padding.
+  Keep a single-image fallback for menus and movies. [Check the raster size separately](performance.md).
+- **Trade-off.** The game supplies both viewpoints and its own convergence. It still needs head tracking,
+  and TV depth may feel wrong at headset scale. Verify the top and bottom edges, eye order and near/far disparity
+  at two resolutions. A stereo pair alone does not imply that the player controls the [camera](cutscenes-menus.md).
+
+### Two Vulkan passes from one game update **[ours]**
+
+- **Where it fits.** A mono port translates the game's GPU commands into a list of render passes. Record game
+  state once. Replay each relevant pass for a second framebuffer before its consumers run. Reuse geometry,
+  duplicate writable colour and depth targets, and remap sampled views, resolves and post passes to the same
+  eye. Run game-visible queries once. Both images carry the same simulation step and sampled head orientation.
+- **Separation.** With a centred perspective camera, one world unit per metre and clip `w` equal to forward
+  distance, use opposite horizontal clip shifts of magnitude `(IPD_metres / 2) / tan(horizontal_FOV / 2)`
+  before perspective division. Give the second pass its own aligned uniform range. Limit near disparity by
+  tapering the shift towards zero as `w` approaches zero. Check the sign against a nearby object.
+- **Pitfalls.** Full-screen quads also used the main depth target. Classify flat draws separately and exclude
+  point sprites. A constant `w = 1` was a useful clue in one renderer. Shared visibility, off-camera shadows
+  and screen effects can still disagree. Duplicating attachments costs memory and replay costs GPU time.
+- **Verify.** Compare against mono and alternating eyes at the same resolution. Count both eyes, check
+  [image disparity](01-testing-without-a-headset.md#testing-stereo-with-image-patches-ours) and inspect a moving
+  object for a one-tick lead. Equal counts alone cannot prove the second pass reached presentation.
+
 ### Native stereo: both eyes in one pass (multiview / instanced) **[ours]**
 - **Mechanism:** render the main view into two-layer images with a view mask (Vulkan multiview); each draw writes both
   layers, with a per-eye clip-space offset (`P * (-eye offset)`, about ±IPD/2 in view space). Compute passes on main-view
@@ -22,6 +51,18 @@
 - **Pitfalls:** each eye updates at half the game rate (a 30 FPS game gives 15 Hz per eye: unusable; 60 FPS gives 30);
   TAA and motion vectors mix the eyes' histories (ghosting); the image presented at a flip may belong to the *previous*
   frame, so the eye label must be swapped, check it with a near object.
+
+### Delayed flips and centred sights **[ours]**
+
+- **Symptom.** Swapping the eyes fixes depth at rest, but the scene still swims on a head turn. One port's
+  display flip presented the preceding camera update. Track the eye, orientation and serial together through
+  the flip queue. Match the displayed buffer, preserving order when buffer IDs are reused. Cache the pose with
+  each eye's image. A fixed one-frame delay only applies if a trace shows that delay.
+- **Transitions.** Seed both eye caches from the first gameplay image after a menu. For a single-camera optic
+  whose reticle doubles, send a fresh centred projection to both eyes while sighted. Keep it through the lowering
+  animation (160 ms in one port). This trades depth for alignment, with head tracking still active.
+- **Verify.** Turn during a menu exit and through repeated sight changes. Trace each displayed serial back to
+  the camera sample. Look for a stale menu, a jump in the reticle or an eye stuck on the last sighted frame.
 
 ### Synthesise the second view from depth (depth-image-based rendering) **[source]**
 - **Mechanism (the general, published technique):** take the final colour image and the depth buffer, linearise depth,
@@ -109,3 +150,17 @@
 ## Scale
 - A "world scale" setting (game units per metre) drives both eye separation and head translation; take the IPD from the
   runtime's view poses, with a manual override.
+
+### Match the world cameras to headset IPD **[ours]**
+
+- **Where it fits.** A TV stereo engine generates a centre camera, two world frusta and a separate weapon camera.
+  Measure the distance between valid OpenXR view positions. Keep the native spacing until a plausible sample
+  arrives, then retain the last good value on brief tracking loss. In this implementation 40–80 mm was a guard
+  range and an explicit manual setting took precedence. Latch one value for the pair.
+- At the frustum builder, identify the centre and its unit right vector. Accept a matching basis and
+  near plane, with nonzero displacement confined to that vector. Preserve the sign and set each transient position
+  to `centre ± right × IPD_metres × units_per_metre / 2`. Leave convergence, weapon depth and saved TV settings alone.
+  Skip unfamiliar cameras. Incorrect units or applying separation twice will change perceived scale.
+- **Verify.** Read the resulting positions back. Simulator settings of 64 and 70 mm gave world displacements
+  of ±32 and ±35 mm in a metre-based port. Confirm the weapon camera is unchanged. Only a physical headset
+  can establish whether convergence and world scale feel right.

@@ -24,6 +24,8 @@
 ## 4. Stereo ([stereo](stereo.md))
 - [ ] Can the renderer draw both eyes in one pass (multiview), render twice without advancing the world, or only
       alternate frames? Frame rate available? What keeps per-frame history (TAA, motion vectors, eye adaptation)?
+- [ ] For TV stereo, where are the active eye rectangles before desktop scaling? Do they include padding?
+- [ ] Can you match a displayed image to the simulation step, eye and pose that produced it?
 - [ ] World scale: game units per metre (needed for stereo and head translation).
 
 ## 5. Screen-space and camera-tied effects ([post](post.md), [lighting-shadows](lighting-shadows.md))
@@ -41,6 +43,8 @@
 
 ## 8. Input and comfort ([input](input.md), [comfort](comfort.md))
 - [ ] Gamepad only, or motion controls wanted? A free button chord for recentre?
+- [ ] Does the port actually expose tracked poses? Can you steer the weapon and correct the render camera
+      independently? [Test it with the hand held still](01-testing-without-a-headset.md#testing-independent-aim-ours).
 - [ ] Camera behaviours that will hurt in VR: forced camera moves, shakes, zooms, scripted turns.
 
 ## 9. Shipping ([packaging](packaging.md), [stability](stability.md))

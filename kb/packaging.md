@@ -36,6 +36,28 @@
   (a self-contained modern .NET single-file build was over 200 MB).
 - Test layouts at small screen sizes and high DPI; render the window off-screen to an image to check it without a GUI.
 
+### One settings app for several ports **[ours]**
+
+- Keep the launch profile (simulator or active runtime) separate from the aim source (head or hand). Set
+  the simulator runtime only in the child process. A command launcher can have different defaults from the
+  GUI. Test the arguments the GUI passes to the actual launch script.
+- Store settings per installation. Gate controls by what the installed script supports. When a stereo mode
+  changes, update the FPS cap only if it still matches the old preset. Keep a custom cap. When splitting a
+  rendering option into two, migrate old settings by their rendering behaviour, even if the label changed.
+- **Pitfall and test.** An older launcher can erase new keys on save. Preserve unknown keys or use the newer
+  launcher. Round-trip old profiles, switch games and hands, reopen and verify the resulting command in a
+  temporary profile. Smoke-test the extracted package away from the build tree.
+
+### Package a port that builds the game locally **[ours]**
+
+- Pin and verify the upstream tool archive. Select the build tools, SDK, notices and mod files from an explicit
+  list. Recursively archiving a working installation can include generated game code, shader caches and saves.
+  Keep generated files outside the release inputs. Hard-linked imports share the original file's contents,
+  so treat them as read-only.
+- **Verify.** Check the archive listing, try first launch with a separate profile, then compare an upgrade
+  against the previous manifest. Flag unexpected changes before overwriting local files. The first build can
+  be long. Give it a separate progress log so a build failure is distinguishable from XR startup failure.
+
 ## Coexisting with other mods
 - Proxy DLLs collide (two mods both named `dxgi.dll`): load the other one under another name and forward calls.
 

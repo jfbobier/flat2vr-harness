@@ -67,6 +67,36 @@ orchestrator (Linux / WSL, the agent)  --SSH-->  game PC (Windows, GPU, the game
   two images. A pass that halves luminance when skipped is a bloom/exposure chain; a pass that only changes images while
   the camera turns is motion blur.
 
+## Testing independent aim **[ours]**
+
+Use an offline spawn with a wall, a separate save profile and a weapon with a visible ammunition count.
+Record head, weapon and view angles, pointer position and a capture from the same step. Let tracking settle.
+The example below uses degrees of yaw, positive right, with a **head-relative** simulator hand command.
+
+| Step | Head | Relative hand | Expected change from neutral |
+|---|---:|---:|---|
+| Centre | 0 | 0 | Baseline for both angles |
+| Point and fire | 0 | +18 | Weapon +18, view 0, ammunition drops and impact near the pointer |
+| Hold aim and look right | +10 | +8 | Weapon still +18, view +10 |
+
+- Leaving the relative hand at +18 in the last step moves the simulated weapon with the head. For an absolute
+  pose API, keep the hand fixed instead. Check the weapon's world heading, since the pointer should move on screen.
+- **Measured.** A simulated 10° head turn moved the view from −88.42 to −78.42 degrees with weapon yaw
+  near −70.42. Repeat on the other hand, include pitch and pause/resume, then drop hand tracking to check
+  head aim. Keep the first test away from the game's turn limits. This checks [aim logic](camera.md#independent-hand-aim-ours),
+  leaving physical tracking, latency and comfort for a headset.
+
+## Testing stereo with image patches **[ours]**
+
+- On a stationary frame, compare equal-sized eye images before any asymmetric lens crop. Match small textured
+  patches along a scanline. Record the signed displacement on a nearby object, a distant surface and flat UI.
+  Confirm eye order with a known left/right pattern. Movement between alternating eyes can masquerade as depth.
+- **Measured.** In a 1440 × 405 side-by-side preview, disparity magnitudes were 16 pixels on the weapon, 3 on
+  the floor and 0 on the score. These values depend on resolution and scene. Identical eye counters can hide a
+  duplicated mono image. For [centred sights](stereo.md#delayed-flips-and-centred-sights-ours), expect the
+  images to agree until the weapon is lowered, then check that depth returns. Avoid particles and repeated
+  textures that give ambiguous matches.
+
 ## Dev hooks inside the mod **[ours]**
 
 Build these in early; they turned days of guessing into minutes:

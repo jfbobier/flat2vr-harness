@@ -11,6 +11,17 @@
 - Use the state to switch the layer (3D projection vs flat quad), to turn transforms and skip lists on only in gameplay,
   and to recentre on the way back into 3D.
 
+### A stereo image can still be a menu **[ours]**
+
+- For a port with a [TV stereo mode](stereo.md#reuse-a-stereoscopic-tv-mode-ours), track two facts separately.
+  Does the frame contain two valid views? Has the player look routine recently accepted tracked input?
+  Use a projection layer during active
+  control with valid poses. Otherwise show a screen, using one eye-specific quad per view when a pair exists
+  or the same image for both eyes for a flat movie. Clear stale look deltas when control resumes.
+- **Pitfall.** A paused or scripted scene can still draw the world twice. A short input timeout can also
+  mistake a GPU stall for a cut-scene. Log control age with layer changes. Test a movie, menu, spawn, pause
+  and resume, then repeat under load. We exercised a flat movie fallback. Check actual stereo video separately.
+
 ### Go flat automatically below N 3D draws **[source]**
 - A decaying count of 3D draws per frame (halved every frame); below a threshold (15) the frame is shown on a flat
   curved screen. Menus, movies, loading and 2D sections need no detection at all. A per-game list forces flat for games

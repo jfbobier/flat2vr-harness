@@ -111,6 +111,19 @@ Each eye sees further outward (temporal) than inward (nasal). With a symmetric l
 to both eyes is limited by the **narrowest** side. Size HUD fits and margins with the narrowest side, not the widest:
 using the widest side put the HUD edges outside what the eyes could see.
 
+### Fit asymmetric lens bounds to a fixed game projection **[ours]**
+
+- **When to use it.** If the game already renders a symmetric image and changing its projection breaks culling,
+  submit a different OpenXR image rectangle and matching field of view per eye. This preserves angular scale
+  within the rendered area. It cannot reveal missing geometry or reduce the cost of drawing the original image.
+- For source width `W` and horizontal half-angle tangent `X`, map each signed lens tangent `t` to
+  `W × (1 + t / X) / 2`. For height `H` use `H × (1 - t / Y) / 2` with vertical half-angle tangent `Y`.
+  We multiplied lens tangents by 1.05 for reprojection margin. Round the outer bounds outwards and clamp to the
+  texture. Recompute the submitted FOV **from the final pixel edges** with the inverse mapping and arctangent.
+  A smaller rectangle with the old FOV stretches the world. Fall back to the full view for invalid bounds.
+- **Verify.** One simulated profile selected 777 × 540 regions from 960 × 540 at horizontal origins 0 and 183.
+  Check the forward ray stays fixed in angle as the crop changes. Use the [common HUD area](hud-ui.md) for text.
+
 ## Dead ends **[ours]**
 - Scaling the projection in the main scene constant buffer, in the render-side camera object, or at a later hand-off:
   no visible change. The draws used matrices built from an earlier camera copy.

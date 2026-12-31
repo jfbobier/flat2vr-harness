@@ -83,6 +83,20 @@
   fraction of the picture the headset shows (use the narrowest eye side, see [fov-culling](fov-culling.md)) times a
   margin. A uniform scale keeps the aspect ratio, so on near-square headsets it gets small.
 
+### Keep the HUD and weapon pointer separate **[ours]**
+
+- In packed stereo, find flat blended sprites drawn with one viewport per eye. Compute a common scale from the
+  smallest ratio of absolute lens to source FOV tangents across both eyes and all four edges, capped at one.
+  Scale around **each eye's centre**. Transform its scissor around the same centre, rounding outwards. Scaling
+  around the packed surface centre pulls the two HUDs towards the seam. Leaving the old scissor clips text.
+- Keep full-screen effects and the world at their original scale. Project the weapon forward direction into
+  the corrected view basis, divide right and up by forward depth and their respective half-FOV tangents, and
+  draw the pointer in the uncropped eye images. Hide it behind the camera, off-screen or on stale tracking.
+  Shrinking that pointer with the HUD makes it miss off-centre targets.
+- **Verify.** With [asymmetric lenses](fov-culling.md) simulated, a common scale of 0.588 kept the score,
+  map and ammo in both eyes. Fire off-centre with fitting on and off. Check small text and world labels separately.
+  Text gets smaller and a flat sprite classifier can also catch a marker meant to stay over an object.
+
 ## World-locked HUD **[ours]**
 - **Mechanism:** a per-vertex 3x3 projective transform in the UI vertex-shader epilogue: game-screen position ->
   direction in the *game* camera (using the game's own, unwidened projection) at a panel depth D -> into the head-turned

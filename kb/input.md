@@ -21,8 +21,35 @@ Offer all of these:
 A pad file the input layer reads (tokens held for N ms) drives the game from the harness, even with the screen locked
 ([testing](01-testing-without-a-headset.md)).
 
-## Motion controllers
-Not done by us.
+## Motion controllers through an existing pad layout **[ours]**
+
+- **Where it works.** A port already polls a pad for menus and gameplay. Bind OpenXR actions at that boundary.
+  One port initialised its legacy motion library successfully but always reported zero connected controllers.
+  Check that the player input routine actually receives a changing pose before investing in that path.
+- **Bindings.** Use the selected hand's `/input/aim/pose` for [independent aim](camera.md#independent-hand-aim-ours).
+  In this example the right hand fires by default. Left-handed aim changes the pose source and swaps the two
+  trigger actions. Movement, turning, grips and face buttons stay on their original hands.
+
+| Quest Touch input | Example action | Original pad prompt |
+|---|---|---|
+| Right A / B | Confirm or jump / back or interact | Cross / Circle |
+| Left X / Y | Reload or pick up / switch weapon | Square / Triangle |
+| Left / right stick | Move / turn | Left / right stick |
+| Left / right stick click | Sprint / melee | L3 / L1 |
+| Right / left trigger | Fire / sights | R1 / R3 |
+| Left / right grip | Cover / grenade | L2 / R2 |
+| Both grips + right stick | Directional pad | D-pad |
+| Left Menu or A + B | Pause | Start |
+| Both stick clicks | Recentre | Mod shortcut |
+
+- **Pitfalls.** Suppress the individual buttons or turn axis during a chord. On Index, left A/B fill the X/Y
+  roles. A simple controller profile may only navigate menus. Keep the ordinary pad usable. Merge buttons and
+  favour the stronger stick deflection over an idle axis. Expire stale input on focus loss.
+- **Slow game ticks.** A trigger tap can fall between two game polls. We held its logical press for at least
+  100 ms in a slow simulator run. A longer press can fire extra rounds. Check short taps and held fire separately.
+- **Verify.** Trace the translated button state, confirm and back out of a menu, fire with each selected hand
+  and check ammunition. Check the pause and recentre chords for stray actions. Simulator shots verify the game
+  path. Check each physical controller profile and button feel separately.
 
 ## A headset with no controllers: merge the real gamepad **[ours]**
 - **Symptom:** with a tracked-hands headset the mod's move and turn come from controller thumbsticks that do not exist;

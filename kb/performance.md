@@ -20,12 +20,50 @@
 - Check byte order when copying display buffers into swapchain images (a BGRA buffer in an RGBA-typed image swapped red
   and blue).
 
+### Recover horizontal detail from packed stereo **[ours]**
+
+- A 4K eye swapchain can contain an upscaled half-width picture. Log the scene raster, the active source region
+  per eye (excluding packing gaps), the swapchain size and the [submitted lens rectangle](fov-culling.md).
+  In a port that packs two eyes across the scene, decouple horizontal and vertical raster scales. Keep the
+  logical camera aspect, HUD and post-processing coordinates unchanged.
+
+| Example for a 3840 × 2160 eye request | Scene raster | Nominal source per eye |
+|---|---:|---:|
+| Packed | 3840 × 2160 | 1920 × 2160 |
+| Double horizontal scale | 7680 × 2160 | 3840 × 2160 |
+| Double both scales | 7680 × 4320 | 3840 × 4320 |
+
+- Doubling only the width costs half as many scene pixels as doubling both axes. GPU time can vary. Some
+  effects still run at fixed resolution. Verify proportions on a circular HUD element, inspect a distant edge
+  at native size and check both eyes for a seam. One full-width run had a 3840 × 4416 packed source including
+  padding, then a 3105 × 2160 lens rectangle per eye. All these sizes describe the same frame.
+
 ## Frame pacing between game and headset **[ours]**
 - Run the headset loop on its own thread **and its own GPU queue**, so the compositor never waits on the game's submit
   lock and vice versa.
 - Copy a game frame to the headset only once its GPU work is done (bounded wait, a few ms); never make the headset queue
   wait on a game timeline value the game may never reach.
 - The headset runs at its own rate (90 to 120 Hz) and reprojects game frames (30 to 60 FPS). Log both rates.
+
+### Count fresh images separately from submissions **[ours]**
+
+- Give each produced picture a serial. Count game pictures produced, **distinct serials actually submitted**
+  and all XR submissions including repeats. A fast game can skip serials before XR sees them. A slow game can
+  send one serial many times. Keep per-eye counts too. In alternating stereo a new serial normally updates
+  just one eye. In simultaneous stereo check that both eyes came from the same tick.
+- For a desired 90 fresh views per eye per second, budget 180 game frames with alternating eyes or 90 with
+  paired passes. These are targets. Separate startup, menus, sighted mono and lost focus from stereo gameplay.
+- **Measured.** At 3840 × 2160 per eye and a 100 FPS cap, an integrated laptop GPU averaged 3.9 fresh stereo
+  pairs/s and 81.7 XR submissions/s over 17 focused simulator samples of about three seconds after warm-up.
+  This verified the render path. Check delivery and latency separately on the target GPU, streamer and headset.
+
+### When only one Vulkan queue is available **[ours]**
+
+- Use the runtime-selected graphics adapter. If both loops submit to one queue, use the game's submission
+  lock for queue access and runtime calls that can touch it. Release it before `xrWaitFrame`. Publish a
+  picture and its pose only after submitting the copy into the eye caches. Reuse that pose on repeats.
+- Contention can starve either loop. Check frame serials and wait times under GPU load, on focus changes and
+  at shutdown. We used this layout in the simulator. Stress it on a real runtime before relying on its timing.
 
 ## Costs to expect
 - Native stereo renders the scene twice; a widened FOV renders more pixels and more objects. A FOV lock set to the
